@@ -381,6 +381,16 @@ else {
   ok(/opens at 09:00/.test(err('startExam', Z, { examId: 'sched-1' })), 'cannot start before opensAt');
   __setNow('2026-11-27T03:31:00Z');            // 09:01
   ok(/started/.test(must('startExam', Z, { examId: 'sched-1' }).msg), 'starts after opensAt');
+  // entry closes
+  const late = JSON.parse(JSON.stringify(paper)); late.id = 'late-1'; late.opensAt = '2026-11-27T09:00'; late.closesAt = '2026-11-27T09:10';
+  must('saveExam', T, { json: late });
+  ok(must('bootstrap', Z).exams.find(x => x.id === 'late-1').closesAt === '2026-11-27T09:10', 'closesAt sent to students');
+  ok(/started/.test(must('startExam', Z, { examId: 'late-1' }).msg), 'can start before closesAt');
+  __setNow('2026-11-27T03:41:00Z');            // 09:11
+  const ravi = must('saveStudent', T, { name: 'Ravi Late', password: 'ravi123' }); const RV = must('login', null, { username: (ravi.username || 'ravi.late'), password: 'ravi123' }).token;
+  { const m = err('startExam', RV, { examId: 'late-1' }); ok(/closed at 09:10/.test(m), 'cannot start after closesAt: ' + m); }
+  { const cur = must('bootstrap', Z).exams.find(x => x.id === 'late-1');
+    ok(/submitted|Section/.test(JSON.stringify(must('submitExamSection', Z, { examId: 'late-1', sectionId: cur.sections[cur.attempt.section].id, answers: {} }))), 'student who started can still submit after closesAt'); }
   // review & redo
   {
     for (let k = 0; k < 4; k++) {

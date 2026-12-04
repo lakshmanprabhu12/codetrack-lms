@@ -7,6 +7,7 @@ CodeTrack.zip
 # built previews (contain test data / exam content)
 tools/*.html
 preview-full/
+preview-egg/
 trial/
 trial-proctor/
 # never commit real exam papers (answer keys) or password hashes - the repo is public
