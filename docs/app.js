@@ -416,6 +416,7 @@ V.dashboard = () => {
   ${myReportCards()}
   ${window.CTApp.exam ? window.CTApp.exam.examCards(false) : ''}
   ${trackBanner()}
+  ${f.label !== 'Today' && (d.classToday || d.todayAttendance) ? `<div class="card today-card"><div class="row between"><span class="pill blue">${icon('today')} Today · ${fmtDate(d.today)}</span></div>${checkinBlock()}</div>` : ''}
   <div class="stats">
     ${statCard('trending_up', 'Course progress', st.progressPct + '%', `${st.itemsDone} of ${st.totalItems} sessions done`, bar(st.progressPct))}
     ${statCard('stars', 'Points', st.points, lb.myRank ? `Rank #${lb.myRank} of ${lb.total}` : 'Earn points by learning')}
