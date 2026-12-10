@@ -167,11 +167,19 @@ async function boot() {
   if (!S.token) return renderLogin();
   try {
     S.data = await call('bootstrap');
-    S.view = defaultView();
+    S.view = takeDeepLink() || defaultView();
     render();
   } catch (e) {
     if (e.message !== 'Session expired.') renderLogin(e.message);
   }
+}
+// Deep links like .../docs/#track open that page once after sign-in (used in emails to students).
+let DEEP_LINK = (location.hash || '').replace(/^#\/?/, '');
+function takeDeepLink() {
+  const v = DEEP_LINK; DEEP_LINK = '';
+  if (!v || !S.data) return '';
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ }
+  return (S.data.role === 'admin' ? ADMIN_NAV : STUDENT_NAV).some(n => n.id === v) ? v : '';
 }
 function defaultView() { return S.data && S.data.role === 'admin' ? 'overview' : 'dashboard'; }
 function signOut(msg) {
@@ -1771,8 +1779,10 @@ const FORMS = {
     try {
       const r = await call('login', { username: v.username, password: v.password });
       S.token = r.token; store(LS_KEY, r.token);
-      S.data = r.state; S.view = defaultView(); S.mounted = null;
-      S.welcome = !(EXAM_ONLY && r.state.role === 'student');
+      S.data = r.state; S.mounted = null;
+      const deep = takeDeepLink();
+      S.view = deep || defaultView();
+      S.welcome = !deep && !(EXAM_ONLY && r.state.role === 'student');
       render();
     } catch (e) {
       err.querySelector('span:not(.msi)').textContent = /^Wrong name or password/.test(e.message) ? e.message + ' Passwords are case-sensitive (e.g. capital first letter).' : e.message;
