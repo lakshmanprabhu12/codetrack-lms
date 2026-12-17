@@ -48,7 +48,7 @@ const SCHEMA = {
   Doubts: ['id', 'userId', 'dayId', 'question', 'answer', 'shared', 'status', 'askedAt', 'answeredAt'],
   Reflections: ['id', 'userId', 'date', 'dayId', 'learned', 'stuck', 'confidence', 'createdAt', 'updatedAt'],
   Points: ['id', 'userId', 'key', 'points', 'reason', 'createdAt'],
-  Exams: ['id', 'title', 'description', 'durationMin', 'sections', 'active', 'createdAt', 'updatedAt', 'maxExits', 'opensAt', 'reviewOpen', 'closesAt'],
+  Exams: ['id', 'title', 'description', 'durationMin', 'sections', 'active', 'createdAt', 'updatedAt', 'maxExits', 'opensAt', 'reviewOpen', 'closesAt', 'endsAt', 'audience'],
   ProctorFlags: ['id', 'attemptId', 'examId', 'userId', 'type', 'label', 'section', 'at', 'fileId', 'fileUrl'],
   ExamAttempts: ['id', 'examId', 'userId', 'startedAt', 'section', 'answers', 'testResults', 'sectionLog', 'submittedAt', 'status', 'autoScore', 'marks', 'total', 'integrity', 'comment', 'redo']
 };
@@ -874,7 +874,7 @@ const EXAM = { GRACE_MIN: 3, TYPES: ['mcq', 'text', 'code'] };
 function examObj_(e) {
   return {
     id: e.id, title: e.title, description: e.description, durationMin: num_(e.durationMin) || 120,
-    maxExits: e.maxExits === '' || e.maxExits === undefined ? 5 : num_(e.maxExits), active: bool_(e.active), reviewOpen: bool_(e.reviewOpen), opensAt: String(e.opensAt || '').replace(' ', 'T').slice(0, 16), closesAt: String(e.closesAt || '').replace(' ', 'T').slice(0, 16), sections: parseJson_(e.sections, []), createdAt: e.createdAt, updatedAt: e.updatedAt
+    maxExits: e.maxExits === '' || e.maxExits === undefined ? 5 : num_(e.maxExits), active: bool_(e.active), reviewOpen: bool_(e.reviewOpen), opensAt: String(e.opensAt || '').replace(' ', 'T').slice(0, 16), closesAt: String(e.closesAt || '').replace(' ', 'T').slice(0, 16), endsAt: String(e.endsAt || '').replace(' ', 'T').slice(0, 16), audience: String(e.audience || '').split(',').map(function (x) { return x.trim(); }).filter(String), sections: parseJson_(e.sections, []), createdAt: e.createdAt, updatedAt: e.updatedAt
   };
 }
 function examQuestions_(ex) {
@@ -891,20 +891,26 @@ function examTotal_(ex) {
 function myAttempt_(u, examId) {
   return rows_('ExamAttempts').find(function (x) { return x.userId === u.id && x.examId === examId; });
 }
-function examDeadline_(ex, at) { return addMin_(String(at.startedAt).slice(0, 16), ex.durationMin); }
+function examDeadline_(ex, at) {
+  const d = addMin_(String(at.startedAt).slice(0, 16), ex.durationMin);
+  return ex.endsAt && ex.endsAt < d ? ex.endsAt : d;   // a hard end time wins over the per-student timer
+}
+function examFor_(ex, u) { return !ex.audience.length || ex.audience.indexOf(u.id) >= 0; }
 
 /* What a student may see: no answers, keys or expected outputs. */
 function studentExams_(u) {
-  return rows_('Exams').filter(function (e) { return bool_(e.active); }).map(function (e) {
+  return rows_('Exams').filter(function (e) { return bool_(e.active) && examFor_(examObj_(e), u); }).map(function (e) {
     const ex = examObj_(e);
     const at = myAttempt_(u, ex.id);
+    const hide = !at;   // question text is sent only after the student has started
     return {
-      id: ex.id, title: ex.title, description: ex.description, durationMin: ex.durationMin, maxExits: ex.maxExits, total: examTotal_(ex), opensAt: ex.opensAt, closesAt: ex.closesAt,
+      id: ex.id, title: ex.title, description: ex.description, durationMin: ex.durationMin, maxExits: ex.maxExits, total: examTotal_(ex), opensAt: ex.opensAt, closesAt: ex.closesAt, endsAt: ex.endsAt,
       sections: ex.sections.map(function (s) {
         return {
           id: s.id, title: s.title, instructions: s.instructions, pick: s.pick || 0,
           marks: (s.questions || []).reduce(function (t, q) { return t + num_(q.marks); }, 0),
           questions: (s.questions || []).map(function (q) {
+            if (hide) return { id: q.id, type: q.type, marks: num_(q.marks) };
             const c = { id: q.id, type: q.type, text: q.text, marks: num_(q.marks) };
             if (q.title) c.title = q.title;
             if (q.code) c.code = q.code;
@@ -972,8 +978,10 @@ function attemptSummary_(x, nameOf) {
 
 function startExam_(u, p) {
   const e = byId_('Exams', p.examId);
-  if (!e || !bool_(e.active)) throw new Error('This exam is not available.');
+  if (!e || !bool_(e.active) || !examFor_(examObj_(e), u)) throw new Error('This exam is not available.');
   if (myAttempt_(u, e.id)) return '';
+  const ends = String(e.endsAt || '').replace(' ', 'T').slice(0, 16);
+  if (ends && now_().slice(0, 16) >= ends) throw new Error('This exam ended at ' + ends.slice(11, 16) + '.');
   if (e.opensAt && now_().slice(0, 16) < String(e.opensAt).slice(0, 16)) throw new Error('This exam opens at ' + String(e.opensAt).slice(11, 16) + '.');
   const closes = String(e.closesAt || '').replace(' ', 'T').slice(0, 16);
   if (closes && now_().slice(0, 16) >= closes) throw new Error('Entry to this exam closed at ' + closes.slice(11, 16) + '.');
@@ -1184,7 +1192,8 @@ function saveExam_(_, p) {
     title: title, description: clean_(d.description, 2000), durationMin: Math.max(5, Math.min(600, Math.round(num_(d.durationMin) || 120))),
     sections: JSON.stringify(sections), active: d.active === false || d.active === 'false' ? 'FALSE' : 'TRUE', updatedAt: now_(),
     maxExits: d.maxExits === undefined || d.maxExits === '' ? 5 : Math.max(0, Math.min(50, Math.round(num_(d.maxExits)))),
-    opensAt: normDateTime_(d.opensAt || ''), closesAt: normDateTime_(d.closesAt || '')
+    opensAt: normDateTime_(d.opensAt || ''), closesAt: normDateTime_(d.closesAt || ''), endsAt: normDateTime_(d.endsAt || ''),
+    audience: (Array.isArray(d.audience) ? d.audience : String(d.audience || '').split(',')).map(function (x) { return clean_(x, 40); }).filter(String).join(',')
   };
   const id = clean_(d.id, 40);
   const row = id ? byId_('Exams', id) : null;

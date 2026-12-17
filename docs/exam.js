@@ -119,7 +119,7 @@ function renderRules(e) {
     </div>
     <div class="xm-notice">${icon('videocam')}<div><b>Digital invigilation.</b> Your voice and video may be recorded for digital invigilation. Leaving the exam window, leaving full screen and paste attempts are logged and shared with your instructor.</div></div>
     ${PROCTOR() ? `<div class="xm-notice cam">${icon('photo_camera')}<div><b>Camera &amp; microphone monitoring.</b> Your webcam and microphone stay on for the whole exam. The system flags moments when your face is not visible, another person appears, you look away from the screen for long, or you talk. Each flagged moment is saved as a photo for your instructor. Keep your face in view and the room quiet. When you press Take exam your browser will ask to use the camera and microphone — choose <b>Allow</b>.</div></div>` : ''}
-    <div class="xm-notice soft">${icon('timer')}<div>The <b>${durNum(e)}-${durUnit(e)} timer</b> starts when you press Take exam and keeps running even if you close the page. When it reaches zero your answers are submitted automatically.</div></div>
+    <div class="xm-notice soft">${icon('timer')}<div>The <b>${durNum(e)}-${durUnit(e)} timer</b> starts when you press Take exam and keeps running even if you close the page. When it reaches zero your answers are submitted automatically.${e.endsAt ? ` <b>The exam ends sharply at ${esc(fmtTime(e.endsAt.slice(11, 16)))}</b> for everyone, so if you start late you get less time.` : ''}${e.closesAt ? ` You can start only until ${esc(fmtTime(e.closesAt.slice(11, 16)))}.` : ''}</div></div>
     <label class="xm-agree"><input type="checkbox" data-change="xmAgree" ${S.xm.agreed ? 'checked' : ''}> I have read the rules and I will follow them${PROCTOR() ? ', and I allow camera and microphone monitoring' : ''}.</label>
     <div class="row end" style="margin-top:18px">${notYet(e) ? `<span class="muted" style="margin-right:auto">The exam unlocks at ${esc(fmtTime(e.opensAt.slice(11, 16)))}. Press Refresh then.</span><button class="btn outlined" data-act="xmRefresh">${icon('refresh')} Refresh</button><button class="btn filled xm-go" disabled>${icon('schedule')} ${esc(opensText(e))}</button>`
       : `<button class="btn filled xm-go" data-act="xmStart" ${S.xm.agreed ? '' : 'disabled'}>${icon(resume ? 'play_arrow' : 'edit_document')} ${resume ? 'Resume exam' : 'Take exam'}</button>`}</div>
@@ -128,7 +128,7 @@ function renderRules(e) {
 
 async function start() {
   const e = examById(S.xm.examId), resume = e.attempt && e.attempt.status !== 'submitted';
-  if (!resume && !(await confirmDialog('Start the exam now?', `The <b>${durNum(e)}-${durUnit(e)} timer</b> starts immediately and cannot be paused. Make sure you are ready.`, 'Yes, start the exam'))) return;
+  if (!resume && !(await confirmDialog('Start the exam now?', `The <b>${durNum(e)}-${durUnit(e)} timer</b> starts immediately and cannot be paused${e.endsAt ? `, and the exam ends sharply at <b>${esc(fmtTime(e.endsAt.slice(11, 16)))}</b>` : ''}. Make sure you are ready.`, 'Yes, start the exam'))) return;
   try { if (document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); } catch (x) { /* ignore */ }
   if (PROCTOR()) {
     try { await window.CTProctor.prepare(); }

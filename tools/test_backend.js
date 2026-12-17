@@ -391,6 +391,24 @@ else {
   { const m = err('startExam', RV, { examId: 'late-1' }); ok(/closed at 09:10/.test(m), 'cannot start after closesAt: ' + m); }
   { const cur = must('bootstrap', Z).exams.find(x => x.id === 'late-1');
     ok(/submitted|Section/.test(JSON.stringify(must('submitExamSection', Z, { examId: 'late-1', sectionId: cur.sections[cur.attempt.section].id, answers: {} }))), 'student who started can still submit after closesAt'); }
+  // hard end time + per-student audience + questions hidden until start
+  {
+    const hard = JSON.parse(JSON.stringify(paper)); hard.id = 'hard-1'; hard.opensAt = '2026-11-27T09:15'; hard.closesAt = '2026-11-27T09:30'; hard.endsAt = '2026-11-27T11:00'; hard.durationMin = 105;
+    const zid = must('bootstrap', T).students.find(x => x.username === 'priya.sharma').id;
+    hard.audience = [zid];
+    must('saveExam', T, { json: hard });
+    ok(!must('bootstrap', RV).exams.find(x => x.id === 'hard-1'), 'exam hidden from students outside its audience');
+    ok(/not available/.test(err('startExam', RV, { examId: 'hard-1' })), 'student outside audience cannot start');
+    __setNow('2026-11-27T03:50:00Z');          // 09:20
+    const pre = must('bootstrap', Z).exams.find(x => x.id === 'hard-1');
+    ok(pre && pre.endsAt === '2026-11-27T11:00', 'endsAt sent to students');
+    ok(pre.sections.every(s => s.questions.every(q => q.text === undefined && q.starter === undefined)), 'question text hidden before start');
+    __setNow('2026-11-27T03:59:00Z');          // 09:29, a late starter
+    must('startExam', Z, { examId: 'hard-1' });
+    const st = must('bootstrap', Z).exams.find(x => x.id === 'hard-1');
+    ok(st.attempt.deadline === '2026-11-27T11:00', 'late starter deadline capped at endsAt: ' + st.attempt.deadline);
+    ok(st.sections[0].questions.every(q => q.text !== undefined), 'question text sent after start');
+  }
   // review & redo
   {
     for (let k = 0; k < 4; k++) {
