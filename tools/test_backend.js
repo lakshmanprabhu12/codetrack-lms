@@ -444,5 +444,33 @@ ok(viaPost.ok && viaPost.data.token && viaPost.data.state.role === 'student', 'd
 ok(JSON.parse(doPost({ postData: { contents: '{nope' } }).getContent()).error === 'Bad request.', 'doPost bad body');
 ok(doPost({ postData: { contents: '{}' } }).getContent().indexOf('Unknown action') > 0, 'doPost unknown action');
 ok(!/google\.script/.test(fs.readFileSync(dir('docs/app.js'), 'utf8')), 'front end has no google.script.run');
+// --- Reading time (readMin): questions show, but submitting waits; the timer adds it on
+{
+  __setNow('2026-12-27T05:45:00Z');              // 11:15 IST
+  const rs = must('saveStudent', T, { name: 'Reena Read', password: 'reena123' });
+  const RT = must('login', null, { username: rs.username || 'reena.read', password: 'reena123' }).token;
+  const rid = must('bootstrap', T).students.find(x => x.name === 'Reena Read').id;
+  const paper = { id: 'read-1', title: 'Reading test', durationMin: 20, readMin: 5, opensAt: '2026-12-27T11:20', closesAt: '2026-12-27T11:25', endsAt: '2026-12-27T11:50', audience: [rid],
+    sections: [{ id: 'C', title: 'Program', questions: [{ id: 'C1', type: 'code', title: 'Echo', text: 'Print hi', marks: 50, tests: [{ input: '', expect: 'hi' }] }] }] };
+  ok(/created|updated/.test(must('saveExam', T, { json: JSON.stringify(paper) }).msg), 'exam with readMin saved');
+  ok(rows_('Exams').find(x => x.id === 'read-1').readMin == 5, 'readMin stored');
+  ok(/opens at 11:20/.test(err('startExam', RT, { examId: 'read-1' })), 'reading exam not open before 11:20');
+  __setNow('2026-12-27T05:52:00Z');              // 11:22
+  must('startExam', RT, { examId: 'read-1' });
+  const ex = must('bootstrap', RT).exams.find(x => x.id === 'read-1');
+  ok(ex.readMin === 5 && ex.durationMin === 20, 'readMin and durationMin sent to students');
+  ok(ex.attempt.deadline === '2026-12-27T11:47', '11:22 start → 5 min reading + 20 min writing = 11:47: ' + ex.attempt.deadline);
+  ok(ex.sections[0].questions[0].text === 'Print hi', 'question text visible during reading time');
+  __setNow('2026-12-27T05:54:00Z');              // 11:24, still reading
+  ok(/Reading time is not over/.test(err('submitExamSection', RT, { examId: 'read-1', sectionId: 'C', answers: { C1: 'print(1)' } })), 'cannot submit during reading time');
+  __setNow('2026-12-27T05:57:30Z');              // 11:27:30, writing time
+  ok(/submitted|Section/.test(JSON.stringify(must('submitExamSection', RT, { examId: 'read-1', sectionId: 'C', answers: { C1: 'print("hi")' }, testOutputs: { C1: ['hi'] } }))), 'can submit after reading time');
+  // a late joiner is capped by endsAt
+  const ls = must('saveStudent', T, { name: 'Lata Late', password: 'lata1234' });
+  const LT = must('login', null, { username: ls.username || 'lata.late', password: 'lata1234' }).token;
+  const lid = must('bootstrap', T).students.find(x => x.name === 'Lata Late').id;
+  must('saveExam', T, { json: JSON.stringify(Object.assign({}, paper, { id: 'read-2', audience: [lid] })) });
+  ok(/closed at 11:25/.test(err('startExam', LT, { examId: 'read-2' })), 'entry closes at 11:25');
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

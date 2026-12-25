@@ -48,7 +48,7 @@ const SCHEMA = {
   Doubts: ['id', 'userId', 'dayId', 'question', 'answer', 'shared', 'status', 'askedAt', 'answeredAt'],
   Reflections: ['id', 'userId', 'date', 'dayId', 'learned', 'stuck', 'confidence', 'createdAt', 'updatedAt'],
   Points: ['id', 'userId', 'key', 'points', 'reason', 'createdAt'],
-  Exams: ['id', 'title', 'description', 'durationMin', 'sections', 'active', 'createdAt', 'updatedAt', 'maxExits', 'opensAt', 'reviewOpen', 'closesAt', 'endsAt', 'audience'],
+  Exams: ['id', 'title', 'description', 'durationMin', 'sections', 'active', 'createdAt', 'updatedAt', 'maxExits', 'opensAt', 'reviewOpen', 'closesAt', 'endsAt', 'audience', 'readMin'],
   ProctorFlags: ['id', 'attemptId', 'examId', 'userId', 'type', 'label', 'section', 'at', 'fileId', 'fileUrl'],
   ExamAttempts: ['id', 'examId', 'userId', 'startedAt', 'section', 'answers', 'testResults', 'sectionLog', 'submittedAt', 'status', 'autoScore', 'marks', 'total', 'integrity', 'comment', 'redo']
 };
@@ -873,7 +873,7 @@ const EXAM = { GRACE_MIN: 3, TYPES: ['mcq', 'text', 'code'] };
 
 function examObj_(e) {
   return {
-    id: e.id, title: e.title, description: e.description, durationMin: num_(e.durationMin) || 120,
+    id: e.id, title: e.title, description: e.description, durationMin: num_(e.durationMin) || 120, readMin: Math.max(0, num_(e.readMin) || 0),
     maxExits: e.maxExits === '' || e.maxExits === undefined ? 5 : num_(e.maxExits), active: bool_(e.active), reviewOpen: bool_(e.reviewOpen), opensAt: String(e.opensAt || '').replace(' ', 'T').slice(0, 16), closesAt: String(e.closesAt || '').replace(' ', 'T').slice(0, 16), endsAt: String(e.endsAt || '').replace(' ', 'T').slice(0, 16), audience: String(e.audience || '').split(',').map(function (x) { return x.trim(); }).filter(String), sections: parseJson_(e.sections, []), createdAt: e.createdAt, updatedAt: e.updatedAt
   };
 }
@@ -892,7 +892,7 @@ function myAttempt_(u, examId) {
   return rows_('ExamAttempts').find(function (x) { return x.userId === u.id && x.examId === examId; });
 }
 function examDeadline_(ex, at) {
-  const d = addMin_(String(at.startedAt).slice(0, 16), ex.durationMin);
+  const d = addMin_(String(at.startedAt).slice(0, 16), ex.durationMin + (ex.readMin || 0));   // reading time comes before the writing time
   return ex.endsAt && ex.endsAt < d ? ex.endsAt : d;   // a hard end time wins over the per-student timer
 }
 function examFor_(ex, u) { return !ex.audience.length || ex.audience.indexOf(u.id) >= 0; }
@@ -904,7 +904,7 @@ function studentExams_(u) {
     const at = myAttempt_(u, ex.id);
     const hide = !at;   // question text is sent only after the student has started
     return {
-      id: ex.id, title: ex.title, description: ex.description, durationMin: ex.durationMin, maxExits: ex.maxExits, total: examTotal_(ex), opensAt: ex.opensAt, closesAt: ex.closesAt, endsAt: ex.endsAt,
+      id: ex.id, title: ex.title, description: ex.description, durationMin: ex.durationMin, readMin: ex.readMin, maxExits: ex.maxExits, total: examTotal_(ex), opensAt: ex.opensAt, closesAt: ex.closesAt, endsAt: ex.endsAt,
       sections: ex.sections.map(function (s) {
         return {
           id: s.id, title: s.title, instructions: s.instructions, pick: s.pick || 0,
@@ -1018,6 +1018,7 @@ function submitExamSection_(u, p) {
   if (!sec || sec.id !== p.sectionId) throw new Error('This section is already submitted. Refresh the page.');
 
   const nowS = now_();
+  if (ex.readMin && !p.final && nowS.slice(0, 16) < addMin_(String(at.startedAt).slice(0, 16), ex.readMin)) throw new Error('Reading time is not over yet.');
   const late = nowS.slice(0, 16) > addMin_(examDeadline_(ex, at), EXAM.GRACE_MIN);
   const answers = parseJson_(at.answers, {});
   const results = parseJson_(at.testResults, {});
@@ -1191,6 +1192,7 @@ function saveExam_(_, p) {
   const obj = {
     title: title, description: clean_(d.description, 2000), durationMin: Math.max(5, Math.min(600, Math.round(num_(d.durationMin) || 120))),
     sections: JSON.stringify(sections), active: d.active === false || d.active === 'false' ? 'FALSE' : 'TRUE', updatedAt: now_(),
+    readMin: Math.max(0, Math.min(60, Math.round(num_(d.readMin) || 0))),
     maxExits: d.maxExits === undefined || d.maxExits === '' ? 5 : Math.max(0, Math.min(50, Math.round(num_(d.maxExits)))),
     opensAt: normDateTime_(d.opensAt || ''), closesAt: normDateTime_(d.closesAt || ''), endsAt: normDateTime_(d.endsAt || ''),
     audience: (Array.isArray(d.audience) ? d.audience : String(d.audience || '').split(',')).map(function (x) { return clean_(x, 40); }).filter(String).join(',')

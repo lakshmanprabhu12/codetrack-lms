@@ -21,6 +21,10 @@ function fmtLeft(ms) {
 }
 function durNum(e) { return e.durationMin >= 60 ? Math.round(e.durationMin / 6) / 10 : e.durationMin; }
 function durUnit(e) { return e.durationMin >= 60 ? 'hour' : 'minute'; }
+/* Reading time: the questions show, but the editors and Submit unlock only when it ends. */
+function readEnd(e) { return e && e.readMin && e.attempt ? istMs(String(e.attempt.startedAt).slice(0, 16)) + e.readMin * 60000 : 0; }
+function reading(e) { return readEnd(e) > Date.now() + ((S.xm && S.xm.skew) || 0); }
+function readText(e) { return e.readMin ? ` (+ ${plural(e.readMin, 'minute')} reading time first)` : ''; }
 function notYet(e) { return !!(e.opensAt && !e.attempt && (S.data.serverNow || '').slice(0, 16) < e.opensAt); }
 function opensText(e) { return 'Opens at ' + fmtTime(e.opensAt.slice(11, 16)) + (e.opensAt.slice(0, 10) !== S.data.today ? ', ' + A.fmtDate(e.opensAt.slice(0, 10)) : ''); }
 function qCount(e) { return e.sections.reduce((t, s) => t + s.questions.length, 0); }
@@ -41,7 +45,7 @@ function examCards(compact) {
     return `<div class="xm-card">
       <span class="xm-ic">${icon('assignment')}</span>
       <div class="grow"><div class="xm-title">${esc(e.title)}</div>
-        <div class="xm-meta">${e.total} marks · ${plural(Math.round(e.durationMin / 60 * 10) / 10, 'hour')} · ${e.sections.length} sections · ${qCount(e)} questions</div>
+        <div class="xm-meta">${e.total} marks · ${plural(durNum(e), durUnit(e))}${e.readMin ? ' + ' + e.readMin + ' min reading' : ''} · ${plural(e.sections.length, 'section')} · ${plural(qCount(e), 'question')}</div>
         ${e.description && !compact ? `<div class="xm-desc">${esc(e.description)}</div>` : ''}
         ${st === 'progress' ? `<div class="xm-desc" style="color:var(--amber)">${icon('timer', 'sm')} In progress · Section ${esc((e.sections[at.section] || {}).id || '')} · ends ${fmtTime(at.deadline.slice(11, 16))}</div>` : ''}</div>
       ${btn}</div>`;
@@ -119,7 +123,7 @@ function renderRules(e) {
     </div>
     <div class="xm-notice">${icon('videocam')}<div><b>Digital invigilation.</b> Your voice and video may be recorded for digital invigilation. Leaving the exam window, leaving full screen and paste attempts are logged and shared with your instructor.</div></div>
     ${PROCTOR() ? `<div class="xm-notice cam">${icon('photo_camera')}<div><b>Camera &amp; microphone monitoring.</b> Your webcam and microphone stay on for the whole exam. The system flags moments when your face is not visible, another person appears, you look away from the screen for long, or you talk. Each flagged moment is saved as a photo for your instructor. Keep your face in view and the room quiet. When you press Take exam your browser will ask to use the camera and microphone — choose <b>Allow</b>.</div></div>` : ''}
-    <div class="xm-notice soft">${icon('timer')}<div>The <b>${durNum(e)}-${durUnit(e)} timer</b> starts when you press Take exam and keeps running even if you close the page. When it reaches zero your answers are submitted automatically.${e.endsAt ? ` <b>The exam ends sharply at ${esc(fmtTime(e.endsAt.slice(11, 16)))}</b> for everyone, so if you start late you get less time.` : ''}${e.closesAt ? ` You can start only until ${esc(fmtTime(e.closesAt.slice(11, 16)))}.` : ''}</div></div>
+    <div class="xm-notice soft">${icon('timer')}<div>${e.readMin ? `You first get <b>${plural(e.readMin, 'minute')} of reading time</b>: the questions show, but you can type only after it ends. ` : ''}${e.readMin ? `Reading time starts when you press Take exam, and the <b>${durNum(e)}-${durUnit(e)} writing timer</b> follows straight after. It keeps running` : `The <b>${durNum(e)}-${durUnit(e)} timer</b> starts when you press Take exam and keeps running`} even if you close the page. When it reaches zero your answers are submitted automatically.${e.endsAt ? ` <b>The exam ends sharply at ${esc(fmtTime(e.endsAt.slice(11, 16)))}</b> for everyone, so if you start late you get less time.` : ''}${e.closesAt ? ` You can start only until ${esc(fmtTime(e.closesAt.slice(11, 16)))}.` : ''}</div></div>
     <label class="xm-agree"><input type="checkbox" data-change="xmAgree" ${S.xm.agreed ? 'checked' : ''}> I have read the rules and I will follow them${PROCTOR() ? ', and I allow camera and microphone monitoring' : ''}.</label>
     <div class="row end" style="margin-top:18px">${notYet(e) ? `<span class="muted" style="margin-right:auto">The exam unlocks at ${esc(fmtTime(e.opensAt.slice(11, 16)))}. Press Refresh then.</span><button class="btn outlined" data-act="xmRefresh">${icon('refresh')} Refresh</button><button class="btn filled xm-go" disabled>${icon('schedule')} ${esc(opensText(e))}</button>`
       : `<button class="btn filled xm-go" data-act="xmStart" ${S.xm.agreed ? '' : 'disabled'}>${icon(resume ? 'play_arrow' : 'edit_document')} ${resume ? 'Resume exam' : 'Take exam'}</button>`}</div>
@@ -128,7 +132,7 @@ function renderRules(e) {
 
 async function start() {
   const e = examById(S.xm.examId), resume = e.attempt && e.attempt.status !== 'submitted';
-  if (!resume && !(await confirmDialog('Start the exam now?', `The <b>${durNum(e)}-${durUnit(e)} timer</b> starts immediately and cannot be paused${e.endsAt ? `, and the exam ends sharply at <b>${esc(fmtTime(e.endsAt.slice(11, 16)))}</b>` : ''}. Make sure you are ready.`, 'Yes, start the exam'))) return;
+  if (!resume && !(await confirmDialog('Start the exam now?', `${e.readMin ? `Your <b>${plural(e.readMin, 'minute')} reading time</b> starts immediately, then the ` : 'The '}<b>${durNum(e)}-${durUnit(e)} timer</b>${e.readMin ? ' runs' : ' starts immediately'} and cannot be paused${e.endsAt ? `, and the exam ends sharply at <b>${esc(fmtTime(e.endsAt.slice(11, 16)))}</b>` : ''}. Make sure you are ready.`, 'Yes, start the exam'))) return;
   try { if (document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); } catch (x) { /* ignore */ }
   if (PROCTOR()) {
     try { await window.CTProctor.prepare(); }
@@ -178,6 +182,7 @@ function renderSection(e) {
   const sec = curSection(e);
   if (!sec) { S.xm.phase = 'done'; return renderDone(e); }
   const idx = e.attempt.section, lastSec = idx === e.sections.length - 1;
+  const rd = reading(e); S.xm.wasReading = rd;
   const qHtml = sec.questions.map((q, i) => {
     const head = `<div class="xm-qhead"><span class="xm-qn">${esc(q.id)}</span><div class="grow">${q.title ? `<div class="xm-qtitle">${esc(q.title)}</div>` : ''}<div class="xm-qtext">${rich(q.text)}</div></div><span class="xm-qm">${plural(q.marks, 'mark')}</span></div>
       ${q.code ? `<pre class="code xm-snip"><code class="language-python">${esc(q.code)}</code></pre>` : ''}`;
@@ -187,6 +192,8 @@ function renderSection(e) {
         <span class="xm-letter">${'abcdefgh'[j]}</span><span class="${/[()<>"'=._]/.test(o) ? 'mono' : ''}">${esc(o)}</span></label>`).join('')}</div>`;
     } else if (q.type === 'text') {
       body = `<textarea class="xm-text ${q.mono ? 'mono' : ''}" data-input="xmText" data-q="${esc(q.id)}" rows="${q.mono ? 5 : 4}" spellcheck="${q.mono ? 'false' : 'true'}" placeholder="${q.mono ? 'Type your answer exactly…' : 'Type your answer…'}">${esc(S.xm.answers[q.id] || '')}</textarea>`;
+    } else if (rd) {
+      body = `<div class="xm-notice soft">${icon('menu_book')}<div><b>Reading time.</b> Read the question carefully and plan your steps. The code editor opens when the reading time ends.</div></div>`;
     } else {
       labFor(e, q);
       body = A.labMount(A.labKey('xm', e.attempt.id + ':' + q.id));
@@ -198,14 +205,14 @@ function renderSection(e) {
       <div class="grow" style="min-width:0"><div class="xm-bar-title">${esc(e.title)}</div><div class="small muted">${esc(S.data.user.name)}</div></div>
       <ol class="xm-steps">${e.sections.map((s, i) => `<li class="${i < idx ? 'done' : i === idx ? 'cur' : ''}">${i < idx ? icon('check') : `<span>${esc(s.id)}</span>`}<em>${esc(s.title)}</em></li>`).join('')}</ol>
       ${e.maxExits ? `<span class="pill ${(S.xm.integ.strikes || 0) ? 'amber' : ''}" id="xm-strikes" title="Times you left full screen or the exam window">${icon('warning')} Warnings <b style="margin-left:4px">${S.xm.integ.strikes || 0} / ${e.maxExits}</b></span>` : ''}
-      <span class="exam-timer" id="xm-timer">${icon('timer')}<span>${fmtLeft(left())}</span></span>
+      <span class="exam-timer" id="xm-timer">${icon(rd ? 'menu_book' : 'timer')}<em id="xm-tlabel" style="font-style:normal;margin-right:4px">${rd ? 'Reading' : ''}</em><span>${fmtLeft(rd ? readEnd(e) - Date.now() - (S.xm.skew || 0) : left())}</span></span>
     </header>
     <main class="xm-main">
       <div class="xm-sec-head"><div class="xm-kicker">Section ${esc(sec.id)} of ${e.sections.length}</div><h1 class="xm-h1">${esc(sec.title)}</h1>
         <p class="muted" style="margin:4px 0 0">${rich(sec.instructions || '')}</p></div>
       <div class="xm-qs">${qHtml}</div>
       <div class="xm-foot"><span class="muted" id="xm-count"></span><span class="grow"></span>
-        <button class="btn filled xm-go" data-act="xmSubmit">${icon(lastSec ? 'task_alt' : 'arrow_forward')} ${lastSec ? 'Submit exam' : 'Submit section ' + esc(sec.id) + ' & continue'}</button></div>
+        ${rd ? `<span class="muted">${icon('lock')} Typing and Submit unlock when the reading time ends.</span>` : `<button class="btn filled xm-go" data-act="xmSubmit">${icon(lastSec ? 'task_alt' : 'arrow_forward')} ${lastSec ? 'Submit exam' : 'Submit section ' + esc(sec.id) + ' & continue'}</button>`}</div>
     </main></div>`;
   A.afterRender($('#app'));
   updateCount();
@@ -245,7 +252,7 @@ async function submitSection(auto) {
       }
     } else answers[q.id] = xm.answers[q.id] === undefined ? '' : xm.answers[q.id];
   }
-  const integ = Object.assign({}, xm.integ, { totalSec: Math.round((Date.now() + (xm.skew || 0) - (xm.end - e.durationMin * 60000)) / 1000) });
+  const integ = Object.assign({}, xm.integ, { totalSec: Math.round((Date.now() + (xm.skew || 0) - (xm.end - (e.durationMin + (e.readMin || 0)) * 60000)) / 1000) });
   labs.forEach(l => { const x = l.getIntegrity(); integ.typed += x.typed; integ.deleted += x.deleted; integ.pasteBlocked += x.pasteBlocked; integ.maxBurst = Math.max(integ.maxBurst, x.maxBurst); integ.runs = (integ.runs || 0) + x.runs; integ.errors = (integ.errors || 0) + x.errors; integ.activeSec = (integ.activeSec || 0) + x.activeSec; });
   if (auto) integ.autoSubmitted = auto;
   if (PROCTOR()) integ.camFlags = window.CTProctor.total();
@@ -380,6 +387,11 @@ function startTimer() {
   stopTimer();
   S.xm.timer = setInterval(() => {
     if (!S.xm || S.xm.phase !== 'take') return;
+    const ex = examById(S.xm.examId);
+    if (S.xm.wasReading) {
+      if (reading(ex)) { const el2 = $('#xm-timer'); if (el2) el2.querySelector('span:last-child').textContent = fmtLeft(readEnd(ex) - Date.now() - (S.xm.skew || 0)); return; }
+      S.xm.wasReading = false; toast('Reading time is over. You can start typing now.'); render(); return;
+    }
     const ms = left(), el = $('#xm-timer');
     if (el) { el.querySelector('span:last-child').textContent = fmtLeft(ms); el.className = 'exam-timer' + (ms < 60000 ? ' danger' : ms < 600000 ? ' warn' : ''); }
     if (ms <= 0 && !S.xm.busy && !S.xm.autoDone) { S.xm.autoDone = true; hideOverlay(); toast("Time's up — submitting your answers…"); submitSection('time up'); }
