@@ -472,5 +472,33 @@ ok(!/google\.script/.test(fs.readFileSync(dir('docs/app.js'), 'utf8')), 'front e
   must('saveExam', T, { json: JSON.stringify(Object.assign({}, paper, { id: 'read-2', audience: [lid] })) });
   ok(/closed at 11:25/.test(err('startExam', LT, { examId: 'read-2' })), 'entry closes at 11:25');
 }
+// --- Per-section time limits (timeMin): a section can be auto-submitted without ending the exam
+{
+  __setNow('2026-12-28T16:20:00Z');              // 21:50 IST
+  const ss = must('saveStudent', T, { name: 'Sita Section', password: 'sita1234' });
+  const ST = must('login', null, { username: ss.username || 'sita.section', password: 'sita1234' }).token;
+  const sid = must('bootstrap', T).students.find(x => x.name === 'Sita Section').id;
+  const q = id => ({ id, type: 'code', title: id, text: 'Print hi', marks: 50, tests: [{ input: '', expect: 'hi' }] });
+  const paper = { id: 'sec-1', title: 'Three programs', durationMin: 90, opensAt: '2026-12-28T22:00', closesAt: '2026-12-28T22:30', endsAt: '2026-12-29T00:00', audience: [sid],
+    sections: ['A', 'B', 'C'].map(x => ({ id: x, title: 'P' + x, timeMin: 30, questions: [q(x + '1')] })) };
+  must('saveExam', T, { json: JSON.stringify(paper) });
+  ok(JSON.parse(rows_('Exams').find(x => x.id === 'sec-1').sections)[1].timeMin === 30, 'timeMin stored per section');
+  __setNow('2026-12-28T16:35:00Z');              // 22:05
+  must('startExam', ST, { examId: 'sec-1' });
+  let ex = must('bootstrap', ST).exams.find(x => x.id === 'sec-1');
+  ok(ex.sections[0].timeMin === 30, 'timeMin sent to students');
+  ok(ex.attempt.deadline === '2026-12-28T23:35', '22:05 start + 90 min = 23:35: ' + ex.attempt.deadline);
+  __setNow('2026-12-28T17:05:30Z');              // 22:35:30, section A time is over
+  must('submitExamSection', ST, { examId: 'sec-1', sectionId: 'A', answers: { A1: 'print("hi")' }, testOutputs: { A1: ['hi'] }, final: false, sectionAuto: true });
+  ex = must('bootstrap', ST).exams.find(x => x.id === 'sec-1');
+  ok(ex.attempt.status === 'in_progress' && ex.attempt.section === 1, 'section auto-submit moves to section B without ending the exam');
+  __setNow('2026-12-28T17:45:00Z');              // 23:15, B is 9+ min over its limit
+  must('submitExamSection', ST, { examId: 'sec-1', sectionId: 'B', answers: { B1: 'print(1)' }, final: false });
+  ok(rows_('ExamAttempts').some(a => a.examId === 'sec-1' && /Section B submitted after its 30-minute limit/.test(a.integrity)), 'late section is flagged');
+  __setNow('2026-12-28T17:50:00Z');
+  must('submitExamSection', ST, { examId: 'sec-1', sectionId: 'C', answers: { C1: 'print("hi")' }, testOutputs: { C1: ['hi'] } });
+  const at = rows_('ExamAttempts').find(a => a.examId === 'sec-1');
+  ok(at.status === 'submitted' && /Section B submitted after/.test(at.integrity), 'exam finishes after C and keeps the section flag');
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

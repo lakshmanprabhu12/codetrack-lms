@@ -205,7 +205,7 @@ function renderSection(e) {
       <div class="grow" style="min-width:0"><div class="xm-bar-title">${esc(e.title)}</div><div class="small muted">${esc(S.data.user.name)}</div></div>
       <ol class="xm-steps">${e.sections.map((s, i) => `<li class="${i < idx ? 'done' : i === idx ? 'cur' : ''}">${i < idx ? icon('check') : `<span>${esc(s.id)}</span>`}<em>${esc(s.title)}</em></li>`).join('')}</ol>
       ${e.maxExits ? `<span class="pill ${(S.xm.integ.strikes || 0) ? 'amber' : ''}" id="xm-strikes" title="Times you left full screen or the exam window">${icon('warning')} Warnings <b style="margin-left:4px">${S.xm.integ.strikes || 0} / ${e.maxExits}</b></span>` : ''}
-      <span class="exam-timer" id="xm-timer">${icon(rd ? 'menu_book' : 'timer')}<em id="xm-tlabel" style="font-style:normal;margin-right:4px">${rd ? 'Reading' : ''}</em><span>${fmtLeft(rd ? readEnd(e) - Date.now() - (S.xm.skew || 0) : left())}</span></span>
+      <span class="exam-timer" id="xm-timer">${icon(rd ? 'menu_book' : 'timer')}<em id="xm-tlabel" style="font-style:normal;margin-right:4px">${rd ? 'Reading' : sec && sec.timeMin ? 'Section ' + esc(sec.id) + ' ·' : ''}</em><span>${fmtLeft(rd ? readEnd(e) - Date.now() - (S.xm.skew || 0) : left())}</span></span>
     </header>
     <main class="xm-main">
       <div class="xm-sec-head"><div class="xm-kicker">Section ${esc(sec.id)} of ${e.sections.length}</div><h1 class="xm-h1">${esc(sec.title)}</h1>
@@ -225,7 +225,7 @@ function updateCount() {
   el.textContent = `Answered ${n} of ${sec.questions.length}` + (sec.pick ? ` · answer any ${sec.pick}` : '');
 }
 
-async function submitSection(auto) {
+async function submitSection(auto, sectionOnly) {
   const xm = S.xm;
   if (!xm || xm.busy) return;
   const e = examById(xm.examId), sec = curSection(e);
@@ -254,10 +254,10 @@ async function submitSection(auto) {
   }
   const integ = Object.assign({}, xm.integ, { totalSec: Math.round((Date.now() + (xm.skew || 0) - (xm.end - (e.durationMin + (e.readMin || 0)) * 60000)) / 1000) });
   labs.forEach(l => { const x = l.getIntegrity(); integ.typed += x.typed; integ.deleted += x.deleted; integ.pasteBlocked += x.pasteBlocked; integ.maxBurst = Math.max(integ.maxBurst, x.maxBurst); integ.runs = (integ.runs || 0) + x.runs; integ.errors = (integ.errors || 0) + x.errors; integ.activeSec = (integ.activeSec || 0) + x.activeSec; });
-  if (auto) integ.autoSubmitted = auto;
+  if (auto && !sectionOnly) integ.autoSubmitted = auto;
   if (PROCTOR()) integ.camFlags = window.CTProctor.total();
   let r;
-  try { r = await call('submitExamSection', { examId: e.id, sectionId: sec.id, answers, testOutputs, integrity: integ, final: !!auto }); }
+  try { r = await call('submitExamSection', { examId: e.id, sectionId: sec.id, answers, testOutputs, integrity: integ, final: !!auto && !sectionOnly, sectionAuto: !!sectionOnly }); }
   catch (x) {
     xm.busy = false;
     toast(x.message + (auto ? ' — your answers are saved; press Submit again.' : ''), true);
@@ -382,7 +382,17 @@ async function saveRedo(qid) {
 }
 
 /* ---------- timer, focus tracking, overlay ---------- */
-function left() { return S.xm && S.xm.end ? S.xm.end - (Date.now() + (S.xm.skew || 0)) : 0; }
+/* Per-section time limit (sec.timeMin): a section starts when the previous one was submitted (or at the start). */
+function secEnd(e) {
+  const sec = e && curSection(e);
+  if (!sec || !sec.timeMin || !e.attempt) return 0;
+  const i = e.attempt.section, log = e.attempt.sectionLog || {};
+  const start = i > 0 && log[e.sections[i - 1].id] ? log[e.sections[i - 1].id] : e.attempt.startedAt;
+  return istMs(String(start)) + sec.timeMin * 60000;
+}
+function examLeft() { return S.xm && S.xm.end ? S.xm.end - (Date.now() + (S.xm.skew || 0)) : 0; }
+function secLeft() { const se = secEnd(S.xm && examById(S.xm.examId)); return se ? se - (Date.now() + (S.xm.skew || 0)) : Infinity; }
+function left() { return Math.min(examLeft(), secLeft()); }
 function startTimer() {
   stopTimer();
   S.xm.timer = setInterval(() => {
@@ -394,7 +404,13 @@ function startTimer() {
     }
     const ms = left(), el = $('#xm-timer');
     if (el) { el.querySelector('span:last-child').textContent = fmtLeft(ms); el.className = 'exam-timer' + (ms < 60000 ? ' danger' : ms < 600000 ? ' warn' : ''); }
-    if (ms <= 0 && !S.xm.busy && !S.xm.autoDone) { S.xm.autoDone = true; hideOverlay(); toast("Time's up — submitting your answers…"); submitSection('time up'); }
+    if (ms <= 0 && !S.xm.busy && !S.xm.autoDone) {
+      const ex2 = examById(S.xm.examId), lastSec = ex2.attempt.section === ex2.sections.length - 1;
+      if (examLeft() > 0 && !lastSec) {   // only this section's time is over: move on to the next section
+        S.xm.busy = false; toast('Time for section ' + curSection(ex2).id + ' is over. Submitting it and opening the next section…');
+        hideOverlay(); submitSection('section time up', true);
+      } else { S.xm.autoDone = true; hideOverlay(); toast("Time's up — submitting your answers…"); submitSection('time up'); }
+    }
   }, 1000);
 }
 function stopTimer() { if (S.xm && S.xm.timer) { clearInterval(S.xm.timer); S.xm.timer = null; } }

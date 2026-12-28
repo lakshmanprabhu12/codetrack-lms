@@ -907,7 +907,7 @@ function studentExams_(u) {
       id: ex.id, title: ex.title, description: ex.description, durationMin: ex.durationMin, readMin: ex.readMin, maxExits: ex.maxExits, total: examTotal_(ex), opensAt: ex.opensAt, closesAt: ex.closesAt, endsAt: ex.endsAt,
       sections: ex.sections.map(function (s) {
         return {
-          id: s.id, title: s.title, instructions: s.instructions, pick: s.pick || 0,
+          id: s.id, title: s.title, instructions: s.instructions, pick: s.pick || 0, timeMin: num_(s.timeMin) || 0,
           marks: (s.questions || []).reduce(function (t, q) { return t + num_(q.marks); }, 0),
           questions: (s.questions || []).map(function (q) {
             if (hide) return { id: q.id, type: q.type, marks: num_(q.marks) };
@@ -1018,8 +1018,11 @@ function submitExamSection_(u, p) {
   if (!sec || sec.id !== p.sectionId) throw new Error('This section is already submitted. Refresh the page.');
 
   const nowS = now_();
-  if (ex.readMin && !p.final && nowS.slice(0, 16) < addMin_(String(at.startedAt).slice(0, 16), ex.readMin)) throw new Error('Reading time is not over yet.');
+  if (ex.readMin && !p.final && !p.sectionAuto && nowS.slice(0, 16) < addMin_(String(at.startedAt).slice(0, 16), ex.readMin)) throw new Error('Reading time is not over yet.');
   const late = nowS.slice(0, 16) > addMin_(examDeadline_(ex, at), EXAM.GRACE_MIN);
+  const prevLog = parseJson_(at.sectionLog, {});
+  const secStart = idx > 0 && prevLog[ex.sections[idx - 1].id] ? prevLog[ex.sections[idx - 1].id] : at.startedAt;
+  const secLate = num_(sec.timeMin) > 0 && nowS.slice(0, 16) > addMin_(String(secStart).slice(0, 16), num_(sec.timeMin) + EXAM.GRACE_MIN);
   const answers = parseJson_(at.answers, {});
   const results = parseJson_(at.testResults, {});
   const given = p.answers && typeof p.answers === 'object' ? p.answers : {};
@@ -1041,8 +1044,10 @@ function submitExamSection_(u, p) {
   log[sec.id] = nowS;
   const integ = cleanIntegrity_(p.integrity, 0);
   if (late) integ.flags.push('Submitted after the time limit');
+  if (secLate) integ.flags.push('Section ' + sec.id + ' submitted after its ' + num_(sec.timeMin) + '-minute limit');
   const prev = parseJson_(at.integrity, null);
   if (prev && prev.flags && prev.flags.indexOf('Submitted after the time limit') >= 0 && integ.flags.indexOf('Submitted after the time limit') < 0) integ.flags.push('Submitted after the time limit');
+  if (prev && prev.flags) prev.flags.forEach(function (f) { if (/^Section .* limit$/.test(f) && integ.flags.indexOf(f) < 0) integ.flags.push(f); });
 
   const last = idx >= ex.sections.length - 1 || p.final === true || late;
   const patch = {
@@ -1164,6 +1169,7 @@ function saveExam_(_, p) {
     if (!Array.isArray(s.questions) || !s.questions.length) throw new Error('Section ' + sid + ' has no questions.');
     return {
       id: sid, title: clean_(s.title, 120) || 'Section ' + sid, instructions: clean_(s.instructions, 2000), pick: Math.max(0, Math.round(num_(s.pick))),
+      timeMin: Math.max(0, Math.min(600, Math.round(num_(s.timeMin) || 0))),   // optional per-section time limit
       questions: s.questions.map(function (q, j) {
         const qid = clean_(q.id, 20) || sid + (j + 1);
         if (ids[qid]) throw new Error('Duplicate question id ' + qid + '.');
